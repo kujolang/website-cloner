@@ -28,7 +28,7 @@ Publishing uses the account token the user connects, with no ambient developer-a
 
 ## Persistence and resources
 
-Checkpoints use streamed JSON, exclusive temporary files and atomic replacement. Progress persistence coalesces snapshots without dropping event history. Worker callback failures reach normal job recovery instead of crashing the HTTP server. Downloads stream with backpressure.
+Checkpoints use streamed JSON, exclusive temporary files and atomic replacement. Progress persistence coalesces snapshots without dropping event history. Worker callback failures reach normal job recovery. Stop and server shutdown give workers time to close their browsers before forced termination. Downloads stream with backpressure.
 
 Disk checks estimate headroom; they do not reserve storage or remove unrelated files. The application has no OS-enforced CPU, memory or egress sandbox. CSS and browser rendering can consume substantial resources despite validation.
 
