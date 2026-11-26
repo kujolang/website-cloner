@@ -5,14 +5,14 @@ import {checkDiskSpace,diskSpaceLabel} from '../engine/disk-space.mjs';
 import {createPublishing} from './publishing.mjs';
 import {runMigration} from './migration-runner.mjs';
 import {startTiming,timingSnapshot,transitionTiming} from './timing.mjs';
-import {createBuildStore} from './build-store.mjs';
+import {buildSubdirectory,createBuildStore,savedBuildJob,validBuildId} from './build-store.mjs';
 import {runWithAutoResume,canAutoResume} from './auto-resume.mjs';
 import { recoverCompleted } from '../engine/recovery.mjs';
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, stat } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { json } from "../engine/pipeline.mjs";
 import { normalize } from "../engine/network.mjs";
 import { fileResponse, resolveStaticFile } from "../engine/static.mjs";
@@ -31,12 +31,14 @@ const failedJobs = new Map(), automaticQueue=[], controls=new Map();
 const buildStore = createBuildStore(data, {previewOrigin:`http://127.0.0.1:${previewPort}`, current:id=>failedJobs.get(id), protectedBuild:id=>publishing.activeJobs.has(id) || activeId===id || automaticQueue.some(j=>j.id===id)});
 // Recover verified archives before treating interrupted jobs as failed.
 for (const name of await readdir(data)) {
+  if(!validBuildId(name))continue;
   try {
-    const file = path.join(data, name, "job.json"),
-      j = JSON.parse(await readFile(file));
+    const dir=await buildStore.directory(name);
+    const file=path.join(dir,'job.json');
+    const j=await savedBuildJob(dir,name);
     if (canAutoResume(j)) {automaticQueue.push(j);continue;}
     if (['running', 'waiting', 'failed'].includes(j.status)) {
-      const report = await recoverCompleted(path.join(data, name));
+      const report = await recoverCompleted(dir);
       j.status = report ? 'complete' : 'failed';
       if (j.timing) j.timing = {...j.timing,state:j.status};
       if (report) { j.summary = report; j.preview = `http://127.0.0.1:${previewPort}/${name}/`; delete j.error; }
@@ -53,23 +55,28 @@ const send = (res, status, obj) => {
   res.end(JSON.stringify(obj));
 };
 const body = async (req, maxBytes = 4096) => {
-  let bytes = 0;
-  let s = "";
-  for await (const chunk of req) {
-    bytes += Buffer.byteLength(chunk);
-    if (bytes > maxBytes) throw Object.assign(Error("Request too large"), {statusCode:413});
-    s += chunk;
+  function tooLarge() {
+    req.resume();
+    return Object.assign(Error("Request too large"),{statusCode:413});
   }
-  return JSON.parse(s);
+  if(Number(req.headers['content-length'])>maxBytes)throw tooLarge();
+  let bytes=0;
+  const chunks=[];
+  for await(const chunk of req.iterator({destroyOnReturn:false})){
+    bytes+=chunk.length;
+    if(bytes>maxBytes)throw tooLarge();
+    chunks.push(chunk);
+  }
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,bytes)));
 };
-const idOK = (id) => /^[a-f0-9]{48}$/.test(id);
+const optionalBody=req=>Number(req.headers['content-length'])>0||req.headers['transfer-encoding'] ? body(req) : {};
 async function startJob(url, { modelKey = "", resumeId = null, rebuild = false, automatic = false, maxPages = null, sampleUrls = null, retryAssets = true, transport = "http" } = {}) {
   if (resumeId && publishing.activeJobs.has(resumeId)) throw Error("This build is being published. Wait for publishing to finish.");
   if (busy)
     throw Error(
       "Another website is being rebuilt. Try again when it finishes.",
     );
-  if (resumeId && buildStore.deleting.has(resumeId)) throw Error("This build is being deleted");
+  if (resumeId && (buildStore.deleting.has(resumeId)||buildStore.isEditing(resumeId))) throw Error("This build is being changed");
   if (maxPages !== null && (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 10000)) throw Error("Page cap must be an integer from 1 to 10000");
   normalize(url);
   if(sampleUrls!==null){
@@ -86,14 +93,20 @@ async function startJob(url, { modelKey = "", resumeId = null, rebuild = false, 
   if (!resumeId) await checkDiskSpace(data,{phase:"startup"});
   if (busy) throw Error("Another website is being rebuilt. Try again when it finishes.");
   if (resumeId && publishing.activeJobs.has(resumeId)) throw Error("This build is being published. Wait for publishing to finish.");
-  if (resumeId && buildStore.deleting.has(resumeId)) throw Error("This build is being deleted");
+  if (resumeId && (buildStore.deleting.has(resumeId)||buildStore.isEditing(resumeId))) throw Error("This build is being changed");
   busy = true;
-  if (resumeId && !idOK(resumeId)) { busy = false; throw Error("Invalid job ID"); }
+  if (resumeId && !validBuildId(resumeId)) { busy = false; throw Error("Invalid job ID"); }
   const id = resumeId || randomBytes(24).toString("hex"),
     dir = path.join(data, id);
   activeId = id; buildStore.invalidate(id);
-  try { if (!resumeId) await mkdir(dir); } catch (error) { busy = false; activeId = null; throw error; }
-  let prior;try{prior=resumeId ? JSON.parse(await readFile(path.join(dir,"job.json"))) : null;}catch(error){busy=false;activeId=null;throw error;}
+  let prior;
+  try {
+    if (!resumeId) await mkdir(dir,{mode:0o700});
+    else {
+      await buildStore.directory(id);
+      prior=await savedBuildJob(dir,id);
+    }
+  } catch(error){busy=false;activeId=null;throw error;}
   const job = {
     id,
     url,
@@ -164,7 +177,12 @@ async function resumeNext(){
  catch(error){if(busy){automaticQueue.unshift(job);return;}job.status='failed';job.error=error.message;failedJobs.set(job.id,job);try{await json(path.join(data,job.id,'job.json'),job);}catch{}queueMicrotask(resumeNext);}
 }
 async function withUsage(job) {
-  try { job.aiUsage = JSON.parse(await readFile(path.join(data, job.id, 'ai-usage.json'))); }
+  try {
+    const dir=await buildStore.directory(job.id);
+    const file=path.join(dir,'ai-usage.json');
+    if(!(await lstat(file)).isFile())throw Object.assign(Error('Invalid usage file'),{statusCode:400});
+    job.aiUsage=JSON.parse(await readFile(file));
+  }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   return {...job,timing:timingSnapshot(job.timing)};
 }
@@ -206,8 +224,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (!match[2] && req.method !== 'GET') return send(res,405,{error:'Method not allowed'});
       if (!match[2] && failedJobs.has(match[1])) return send(res, 200, await withUsage(failedJobs.get(match[1])));
-      const dir = path.join(data, match[1]);
-      const job = failedJobs.get(match[1]) || JSON.parse(await readFile(path.join(dir, "job.json")));
+      const dir=await buildStore.directory(match[1]);
+      const job=failedJobs.get(match[1]) || await savedBuildJob(dir,match[1]);
       if(match[2]==='browser-continue'&&req.method==='POST'){
         if(!job.browserWaiting||!controls.has(job.id))return send(res,409,{error:'No browser confirmation is pending'});
         controls.get(job.id).continueBrowser();return send(res,202,{continued:true});
@@ -223,7 +241,7 @@ const server = http.createServer(async (req, res) => {
       if(match[2]==='rebuild'&&req.method==='POST'){
         if(busy||job.status==='running')return send(res,409,{error:'A migration is already running'});
         await stat(path.join(dir,'prepared-model.json'));
-        const input=Number(req.headers['content-length'])>0?await body(req):{};
+        const input=await optionalBody(req);
         if(input.retryAssets!==undefined&&typeof input.retryAssets!=='boolean')return send(res,400,{error:'retryAssets must be a boolean'});
         return send(res,202,await startJob(job.url,{modelKey:job.options?.modelKey||'',maxPages:job.options?.maxPages??null,sampleUrls:job.options?.sampleUrls??null,transport:job.options?.transport||'http',resumeId:job.id,rebuild:true,retryAssets:input.retryAssets??true}));
       }
@@ -236,7 +254,7 @@ const server = http.createServer(async (req, res) => {
           await json(path.join(dir, 'job.json'), job); failedJobs.delete(job.id);
           return send(res, 200, job);
         }
-        const input=Number(req.headers['content-length'])>0?await body(req):{};
+        const input=await optionalBody(req);
         const transport=captureTransport(input.transport??job.options?.transport??'http');
         return send(res, 202, await startJob(job.url, { ...job.options, transport, resumeId: job.id, rebuild: false }));
       }
@@ -245,12 +263,12 @@ const server = http.createServer(async (req, res) => {
         return send(res, 409, { error: "Migration is not ready" });
       if(match[2]==='compatibility'&&req.method==='GET')return send(res,200,await compatibilityReport(dir));
       if(match[2]==='redirects'&&req.method==='POST'){
-        if(publishing.activeJobs.has(job.id)||buildStore.deleting.has(job.id))return send(res,409,{error:'This build is busy'});
-        return send(res,200,await saveRedirectImport(dir,await body(req,8*1024*1024)));
+        const input=await body(req,8*1024*1024);
+        return send(res,200,await buildStore.edit(job.id,dir=>saveRedirectImport(dir,input)));
       }
       if(match[2]==='forms'&&req.method==='POST'){
-        if(publishing.activeJobs.has(job.id)||buildStore.deleting.has(job.id))return send(res,409,{error:'This build is busy'});
-        return send(res,200,await saveFormSettings(dir,await body(req)));
+        const input=await body(req);
+        return send(res,200,await buildStore.edit(job.id,dir=>saveFormSettings(dir,input)));
       }
       if (match[2] === "download") {
         res.setHeader(
@@ -267,10 +285,11 @@ const server = http.createServer(async (req, res) => {
           !/^\w+-\w+\.png$/.test(file || "")
         )
           return send(res, 400, { error: "Invalid evidence" });
-        return fileResponse(res, path.join(dir, "evidence", kind), "/" + file);
+        const evidence=await buildSubdirectory(dir,'evidence',kind);
+        return fileResponse(res,evidence,"/" + file);
       }
       if(match[2]==='deploy'&&req.method==='GET')return send(res,200,{deployments:publishing.history(job.id)});
-      if(match[2]==='deploy'&&req.method==='POST'){const input=await body(req);if(buildStore.deleting.has(job.id)||activeId===job.id)return send(res,409,{error:'This build is being changed. Wait for that operation to finish.'});return send(res,202,await publishing.publish(job,input));}
+      if(match[2]==='deploy'&&req.method==='POST'){const input=await body(req);if(buildStore.deleting.has(job.id)||buildStore.isEditing(job.id)||activeId===job.id)return send(res,409,{error:'This build is being changed. Wait for that operation to finish.'});return send(res,202,await publishing.publish(job,input));}
     }
     if (u.pathname === "/api/models") {
       try { return send(res, 200, { models: await availableModels(), preferred: process.env.MIGRATION_AI_MODEL || "gpt-6-astra" }); }
@@ -299,13 +318,17 @@ const preview = http.createServer(async (req, res) => {
     res.writeHead(403);
     return res.end();
   }
-  const url = new URL(req.url, "http://localhost");
+  let url;
+  try{url=new URL(req.url,'http://localhost');}
+  catch{res.writeHead(400);return res.end('Invalid request URL');}
   const m = url.pathname.match(/^\/([a-f0-9]{48})(\/.*)$/);
   if (!m) {
     res.writeHead(404);
     return res.end("Preview unavailable");
   }
-  const dir = path.join(data, m[1], "project/output");
+  let dir;
+  try{dir=await buildSubdirectory(await buildStore.directory(m[1]),'project','output');}
+  catch{res.writeHead(404);return res.end('Not found');}
   // Root-relative exported references stay inside the opaque job prefix in preview only.
   if (m[2].endsWith("/") || m[2].endsWith(".html") || !path.posix.extname(m[2])) {
     try {

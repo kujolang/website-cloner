@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {parseChunked,stringifyChunked} from '@discoveryjs/json-ext';
 // Whole-site snapshots can exceed V8's single-string limit. Keep ordinary JSON
 // on disk, but never assemble the entire document into a JavaScript string.
-export const readJSON=file=>parseChunked(createReadStream(file));
+export const readJSON=(file,options)=>parseChunked(createReadStream(file,options));
 export async function writeJSON(file,value){
  const temporary=file+'.'+randomUUID()+'.tmp';
  try{
