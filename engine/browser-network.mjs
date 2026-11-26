@@ -1,6 +1,6 @@
 import http from 'node:http';
 import net from 'node:net';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,open,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {chromium} from 'playwright';
@@ -158,7 +158,18 @@ export class BrowserNetwork extends SafeNetwork {
         }
         if(Number(headers['content-length'])>maxFile)throw Object.assign(Error('Download size limit exceeded'),{code:'FILE_SIZE_LIMIT'});
         let body;
-        if(download){downloadFile=path.join(this.temp,'download-'+Date.now()+'-'+Math.random().toString(16).slice(2));await download.saveAs(downloadFile);body=await readFile(downloadFile);}
+        if(download){
+          downloadFile=path.join(this.temp,'download-'+Date.now()+'-'+Math.random().toString(16).slice(2));
+          await download.saveAs(downloadFile);
+          const file=await open(downloadFile,'r');
+          try {
+            const {size}=await file.stat();
+            const extraBytes=Math.max(0,size-mode.receivedBytes);
+            if(size>maxFile||this.bytes+extraBytes>this.maxBytes)
+              throw Object.assign(Error('Download size limit exceeded'),{code:size>maxFile?'FILE_SIZE_LIMIT':'CRAWL_BUDGET'});
+            body=await file.readFile();
+          } finally {await file.close();}
+        }
         else body=await response.body();
         if(mode.error)throw mode.error;
         if(robotsRequest&&/^\s*(?:<!doctype\s+html|<html)/i.test(body.toString('utf8')))throw this.failResource(response.url(),browserAttention('Browser received an HTML page instead of robots rules. Review source access before resuming.'));
