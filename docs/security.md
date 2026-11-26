@@ -14,11 +14,11 @@ Browser capture may execute source scripts in an isolated context to recover ren
 
 ## Local application and exports
 
-The app checks Host headers and mutation request Origins. Each job has a random 192-bit ID and separate directory. Opaque IDs are not a substitute for authentication in a hosted service.
+The app checks Host headers and mutation request Origins. Each job has a random 192-bit ID. New job directories are owner-only. Job routes and startup recovery verify that the saved ID agrees with its directory. Settings writes share an exclusion rule with deletion, rebuild and publishing. Opaque IDs are not a substitute for authentication in a hosted service.
 
 Preview uses a separate port, sandboxing and a restrictive CSP. Only selected trusted runtime hashes can execute. Export sanitization removes unsafe elements, attributes, URL schemes and template markers. CSS imports and resources pass through checked localization; SVG uses a static allowlist. Missing or rejected content remains reportable.
 
-Static serving validates paths and their resolved filesystem destinations. Symlinks outside the serving root are rejected. This boundary does not protect against a hostile local user racing filesystem changes under the same account. ZIP packaging uses the controlled project directory and checks archive integrity.
+Static serving validates paths and their resolved filesystem destinations. Preview and evidence roots use real directories inside the selected job. Symlinks outside the serving root are rejected. This boundary does not protect against a hostile local user racing filesystem changes under the same account. ZIP packaging accepts regular files and directories, verifies each staged archive, and replaces the saved download only after verification.
 
 ## AI and publishing credentials
 
