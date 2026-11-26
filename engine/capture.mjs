@@ -42,6 +42,7 @@ export async function capture(model, network, dir,{supplement=false,evidenceOnly
   if(!samples.length&&!extras.length)return;
   const browser = network.browserCapture ? null : await chromium.launch({
     headless: true,
+    chromiumSandbox: true,
     channel: process.env.BROWSER_CHANNEL || "chrome",
   });
   try {

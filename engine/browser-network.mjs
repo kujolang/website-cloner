@@ -56,7 +56,7 @@ export class BrowserNetwork extends SafeNetwork {
     this.temp=await mkdtemp(path.join(os.tmpdir(),'cloner-browser-'));
     this.proxy=await publicBrowserProxy(this);
     try {
-      this.browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome',headless:this.headless,proxy:{server:this.proxy.url},args:['--proxy-bypass-list=<-loopback>','--disable-quic','--force-webrtc-ip-handling-policy=disable_non_proxied_udp']});
+      this.browser=await chromium.launch({chromiumSandbox:true,channel:process.env.BROWSER_CHANNEL||'chrome',headless:this.headless,proxy:{server:this.proxy.url},args:['--proxy-bypass-list=<-loopback>','--disable-quic','--force-webrtc-ip-handling-policy=disable_non_proxied_udp']});
       this.context=await this.browser.newContext({acceptDownloads:true,serviceWorkers:'block',viewport:{width:1440,height:1000}});
       await this.context.routeWebSocket('**/*',ws=>ws.close());
       this.context.on('page',page=>{setTimeout(()=>{if(!this.modes.has(page))page.close().catch(()=>{});},1000);});

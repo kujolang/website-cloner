@@ -10,7 +10,7 @@ Treat submitted URLs, source documents, styles, assets and model responses as un
 
 `FIXTURE_ORIGINS` is an operator-only exception for exact `127.0.0.1` origins. Web requests cannot set it. Request deadlines, file limits, redirect limits and disk checks still apply. Normal local jobs do not use an aggregate page/request/time budget; lower-level network clients can impose one.
 
-Browser capture may execute source scripts in an isolated context to recover rendered content. Traffic uses the checked transport, source mutations are blocked, and browser challenges require the user. The export does not inherit permission to run downloaded scripts. See [browser capture](export-guide.md#browser-assisted-capture).
+Browser capture can execute source scripts in a dedicated Chromium context. The application requires Chromium’s process sandbox for capture and verification. On Linux, run it as a regular user with Chromium sandbox support. Traffic uses the checked transport, source mutations are blocked, and browser challenges require the user. The export does not inherit permission to run downloaded scripts. See [browser capture](export-guide.md#browser-assisted-capture).
 
 ## Local application and exports
 

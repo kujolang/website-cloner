@@ -141,7 +141,7 @@ export async function auditProject(project, { phase = 'after', performance = tru
   }
   const result = { schema:'post-build-audit/v1', phase, createdAt:new Date().toISOString(), scope:'generated export only; preview intentionally noindex; no production requests', pages, links, images:imageRows, assets:[...assets.values()], issues, performance:[], unavailable:{fieldCWV:unavailable,INP:unavailable,rankings:unavailable,traffic:unavailable,aiCitations:unavailable,production:unavailable,externalLinkStatus:unavailable,contentAuthorityReview:unavailable}, limits:['JSON-LD parsing/types are not rich-result eligibility or factual validation.','Metadata checks do not measure content quality or AI citation likelihood.','No training-crawler policy changes.','Local lab timings are not field Core Web Vitals or a Lighthouse score.'] };
   if (performance) {
-    const server=await serveStatic(root), browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'chrome',headless:true});
+    const server=await serveStatic(root), browser=await chromium.launch({chromiumSandbox:true,channel:process.env.BROWSER_CHANNEL || 'chrome',headless:true});
     try {
       const representative=[...new Map(routes.map(r=>[r.family || r.slug,r])).values()].slice(0,3);
       // Old manifests have no family: always include home then up to two routes.

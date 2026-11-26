@@ -41,7 +41,7 @@ export async function install(source,{base=process.env.CLONER_HOME||path.join(os
  const runtimeEnv={...env,KUJO_BIN:kujo,PLAYWRIGHT_BROWSERS_PATH:browsers};
  log('Setting up the browser…');
  let channel=env.BROWSER_CHANNEL||'chrome';
- const probe=`import('playwright').then(async({chromium})=>{const b=await chromium.launch({channel:${JSON.stringify(channel)},headless:true});await b.close()})`;
+ const probe=`import('playwright').then(async({chromium})=>{const b=await chromium.launch({chromiumSandbox:true,channel:${JSON.stringify(channel)},headless:true});await b.close()})`;
  try{await command(process.execPath,['-e',probe],{env:runtimeEnv,stdio:'ignore'});}catch{
   if(!['chrome','chromium'].includes(channel))throw Error(`Browser channel ${channel} is unavailable. Install it or use BROWSER_CHANNEL=chromium.`);
   channel='chromium';

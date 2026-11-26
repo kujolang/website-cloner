@@ -156,6 +156,7 @@ export async function verify(model, project, evidence) {
     }
     const browser = await chromium.launch({
       headless: true,
+      chromiumSandbox: true,
       channel: process.env.BROWSER_CHANNEL || "chrome",
     });
     try {
