@@ -33,11 +33,23 @@ export function createBuildStore(root, {protectedBuild = () => false, current = 
   }
   async function bytes(dir) {
     let total = 0;
+    const pending = [];
+    async function flushFiles() {
+      const stats = await Promise.all(pending);
+      for (const info of stats) total += info.size;
+      pending.length = 0;
+    }
     for (const entry of await readdir(dir, {withFileTypes:true})) {
       const file = path.join(dir, entry.name);
-      if (entry.isDirectory()) total += await bytes(file);
-      else { const info = await lstat(file); total += info.size; }
+      if (entry.isDirectory()) {
+        if (pending.length) await flushFiles();
+        total += await bytes(file);
+      } else {
+        pending.push(lstat(file));
+        if (pending.length === 16) await flushFiles();
+      }
     }
+    if (pending.length) await flushFiles();
     return total;
   }
   return {
