@@ -35,7 +35,7 @@
     "robots-parser": "3.0.1",
     "sanitize-html": "2.18.1",
     "turndown": "7.2.2",
-    "wrangler": "4.158.0",
+    "wrangler": "4.171.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {
@@ -44,5 +44,9 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/kujolang/website-cloner.git"
+  },
+  "overrides": {
+    "ws@^7": "7.5.14",
+    "ws@^8": "8.23.1"
   }
 }
