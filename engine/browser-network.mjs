@@ -125,8 +125,7 @@ export class BrowserNetwork extends SafeNetwork {
       const proceed=()=>session.send('Fetch.continueRequest',{requestId:paused.requestId});
       if(mode.raw||mode.pending.has(paused.networkId))await proceed();
       else await this.resourceQueue.run(u.origin,async()=>{
-        const delay=Number(this.robots.get(u.origin)?.getCrawlDelay('WebsiteReturn/0.1'))||0;
-        if(delay){const at=Math.max(Date.now(),this.nextRequest.get(u.origin)||0);this.nextRequest.set(u.origin,at+delay*1000);await new Promise(r=>setTimeout(r,Math.max(0,at-Date.now())));}
+        await this.waitForCrawlSlot(u.origin);
         const finished=new Promise(resolve=>{if(paused.networkId)mode.pending.set(paused.networkId,resolve);else resolve();});
         try{await proceed();await finished;}finally{mode.pending.get(paused.networkId)?.();mode.pending.delete(paused.networkId);}
       });
@@ -141,8 +140,7 @@ export class BrowserNetwork extends SafeNetwork {
     const u=new URL(url);await this.address(u);
     return this.queue.run(u.origin,async()=>{
       this.checkAvailability(u);
-      const delay=Number(this.robots.get(u.origin)?.getCrawlDelay('WebsiteReturn/0.1'))||0;
-      if(!robotsRequest&&delay){const at=Math.max(Date.now(),this.nextRequest.get(u.origin)||0);this.nextRequest.set(u.origin,at+delay*1000);await new Promise(r=>setTimeout(r,Math.max(0,at-Date.now())));}
+      if (!robotsRequest) await this.waitForCrawlSlot(u.origin);
       const mode={raw:true,robots:robotsRequest,maxFile},page=await this.newPage(mode);
       let response,download,downloadFile;
       page.on('response',r=>{if(r.request().isNavigationRequest())response=r;});

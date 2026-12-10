@@ -80,6 +80,16 @@ export class SafeNetwork {
     const error = this.externalFailures.get(new URL(url).origin);
     if (error) throw error;
   }
+  async waitForCrawlSlot(origin) {
+    const delay = Number(this.robots.get(origin)?.getCrawlDelay(AGENT)) || 0;
+    const now = Date.now();
+    const scheduled = delay > 0 ? Math.max(now, this.nextRequest.get(origin) || 0) : now;
+    if (scheduled - this.started > this.maxDurationMs) {
+      throw Object.assign(Error('Crawl time budget exhausted while respecting crawl delay'), { code: 'CRAWL_BUDGET' });
+    }
+    if (delay > 0) this.nextRequest.set(origin, scheduled + delay * 1000);
+    if (scheduled > now) await new Promise(resolve => setTimeout(resolve, scheduled - now));
+  }
   async address(u) {
     if (!["http:", "https:"].includes(u.protocol) || u.username || u.password)
       throw Error("Blocked URL scheme or credentials");
@@ -144,16 +154,7 @@ export class SafeNetwork {
     const addr = await this.address(u);
     return this.queue.run(u.origin, async () => {
     this.checkAvailability(url);
-    if (!robotsRequest) {
-      const delay = Number(this.robots.get(u.origin)?.getCrawlDelay(AGENT)) || 0;
-      if (delay > 0) {
-        const at = Math.max(Date.now(), this.nextRequest.get(u.origin) || 0);
-        if (at - this.started > this.maxDurationMs)
-          throw Object.assign(Error('Crawl time budget exhausted while respecting crawl delay'), { code: 'CRAWL_BUDGET' });
-        this.nextRequest.set(u.origin, at + delay * 1000);
-        if (at > Date.now()) await new Promise(resolve => setTimeout(resolve, at - Date.now()));
-      }
-    }
+    if (!robotsRequest) await this.waitForCrawlSlot(u.origin);
     const result = await new Promise((resolve, reject) => {
       const req = (u.protocol === "https:" ? https : http).get(
         u,

@@ -21,3 +21,11 @@ test('robots crawl delay spaces concurrent requests instead of rejecting assets'
  }
  finally{await new Promise(r=>server.close(r));}
 });
+
+test('crawl delay respects the configured crawl deadline', async () => {
+  const origin = 'https://example.test';
+  const network = new SafeNetwork({ maxDurationMs: 500 });
+  network.robots.set(origin, { getCrawlDelay: () => 1 });
+  await network.waitForCrawlSlot(origin);
+  await assert.rejects(network.waitForCrawlSlot(origin), { code: 'CRAWL_BUDGET' });
+});
